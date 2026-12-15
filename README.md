@@ -1,217 +1,77 @@
-# KidSure — Backend API
+# KidSure API
 
-A high-performance, location-aware paediatric healthcare discovery platform. Built with the **MERN** stack, KidSure empowers parents and guardians to instantly locate the most appropriate pediatric facilities for their child's specific medical conditions — featuring real-time geospatial search, AI clinical triage, interactive district boundary analytics, and multi-role hospital management.
+KidSure helps users find nearby hospitals and filter facilities by specialty. This repository contains the Node.js, Express 5 and Mongoose backend for the [React client](https://github.com/Varunesh07/kidsurefrontend). Use matching feature branches for local development.
 
-> **Latest Update**: Recently merged with `feature/hospital-discovery`, expanding the platform from city-level search into a full state-wide geospatial intelligence system covering all 38 districts of Tamil Nadu with 1,021 facilities, district boundary polygons, resilient hybrid AI triage, and adaptive 50 km proximity fallback.
+## Local development
 
----
+Use Node.js 22.19 or a compatible recent release, npm and an isolated local MongoDB database. From the backend repository root, use PowerShell to install dependencies and create a local configuration if one does not already exist.
 
-## Key Features
+~~~powershell
+npm ci
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+~~~
 
-### 🌟 Recently Integrated (`feature/hospital-discovery`)
-- **State-Wide Pediatric Healthcare Dataset**:
-  - Expanded coverage to **1,021 validated healthcare facilities** across all **38 districts of Tamil Nadu** (PHCs, CHCs, Sub-District Hospitals, District HQs, Government Medical Colleges, and private tertiary pediatric centers).
-  - Rich facility metadata: pediatric bed capacity, NICU/PICU availability, 24/7 emergency readiness, ventilator support, and pediatric surgery units.
-- **Geospatial Boundary Intelligence (38 Districts)**:
-  - Full GeoJSON MultiPolygon boundary support stored with MongoDB `2dsphere` spatial indexing.
-  - Spatial containment queries (`$geoWithin`) and district-level hospital aggregations.
-- **Adaptive Proximity Fallback Engine (10 km ➔ 50 km)**:
-  - Automatically expands the query radius from 10 km to 50 km when local pediatric facilities are sparse, ensuring parents in rural and semi-urban areas always find emergency care.
-- **Resilient Hybrid Clinical NLP & AI Triage**:
-  - Powered by Groq LLM (`openai/gpt-oss-20b`) with a 3-second timeout circuit breaker.
-  - **Offline Clinical NLP Fallback**: Guaranteed zero-downtime triage through an internal clinical keyword rule engine that classifies pediatric conditions (respiratory distress, neonatal fever, trauma, dehydration, seizures) even when API limits or external networks fail.
+Edit .env before starting. Set MONGO_URI to a local database. Generate independent random ACCESS_TOKEN_SECRET and REFRESH_TOKEN_SECRET values. Run this command twice locally and save each result privately.
 
-### 🛡️ Core & Existing Features
-- **JWT Authentication & RBAC**:
-  - Secure role-based access control with three privilege tiers: `user`, `hospital_admin`, and `superadmin`.
-- **Google OAuth 2.0 Integration**:
-  - Seamless one-tap authentication verified against Google APIs.
-- **Geospatial Proximity Queries**:
-  - Spherical distance calculations (`$nearSphere`) with accurate kilometer distance computation.
-- **Symptom-to-Specialisation Matching Engine**:
-  - Clinical symptom matching algorithm scoring facilities by medical relevance and distance.
-- **Hospital Lifecycle & Approval Workflow**:
-  - Hospital administrators can submit listings and update details; superadmins review, approve, or reject submissions with feedback.
-- **Star Ratings & Reviews**:
-  - Compound indexed user rating system with atomic running average recalculation.
-- **Saved Hospitals**:
-  - Bookmarking system allowing users to save and quickly access preferred facilities.
-- **Cloudinary Media Storage**:
-  - Automated image optimization and storage for hospital photographs.
+~~~sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+~~~
 
----
+Run `npm run dev` for nodemon or `npm start` for Node. The server connects to MongoDB before listening. GET / returns a JSON status message on port 5000 by default. An empty database will have no search results.
 
-## Tech Stack
-
-| Layer | Technology |
+|Configuration|Purpose|
 |---|---|
-| **Runtime** | Node.js (ES Modules) |
-| **Framework** | Express.js |
-| **Database** | MongoDB Atlas (with `2dsphere` spatial indexing) |
-| **ODM** | Mongoose |
-| **Authentication** | JSON Web Tokens (JWT) + bcryptjs + Google Auth Library |
-| **AI / NLP** | Groq SDK (`openai/gpt-oss-20b`) + Rule-Based Clinical NLP |
-| **Spatial / GIS** | GeoJSON + Turf.js / MongoDB Spatial Operators |
-| **Media Storage** | Cloudinary + Multer Storage Cloudinary |
+|NODE_ENV, PORT|Runtime mode and listening port|
+|ACCESS_TOKEN_EXPIRY, REFRESH_TOKEN_EXPIRY|Default lifetimes of 15 minutes and 7 days|
+|JWT_SECRET|Legacy access signing fallback when ACCESS_TOKEN_SECRET is unset|
+|GOOGLE_CLIENT_ID|OAuth client initialization. The Google route calls UserInfo with the browser's Google access token|
+|CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET|Required for hospital cover uploads|
+|GROQ_API_KEY|Optional external symptom classification. Leave empty for local keyword matching|
 
----
+Keep credentials outside Git. Only use synthetic inputs during development. Configuring Groq can send symptom text to an external provider.
 
-## Project Structure
+## API architecture
 
-```text
-server/
-├── data/
-│   ├── all_district_boundaries.json  # 38 Tamil Nadu district boundary GeoJSONs
-│   └── districtBoundaries.json       # Core district boundary definitions
-├── middleware/
-│   ├── authMiddleware.js             # protect, hospitalAdminOnly, superAdminOnly
-│   └── upload.js                     # Cloudinary multer upload configuration
-├── models/
-│   ├── Boundary.js                   # 2dsphere GeoJSON boundary polygons
-│   ├── Hospital.js                   # Hospital schema with 2dsphere Point coordinates
-│   ├── Rating.js                     # Star ratings with unique compound index
-│   ├── Symptom.js                    # Categorized clinical symptoms & specialization weights
-│   └── User.js                       # User authentication, roles, and saved hospitals
-├── routes/
-│   ├── admin.js                      # Hospital approval/rejection & user role promotion
-│   ├── auth.js                       # Register, login, Google OAuth, and /me
-│   ├── hospitals.js                  # Proximity search, 50km fallback, details, submit
-│   ├── ratings.js                    # Star rating submissions and queries
-│   ├── spatial.js                    # District boundary queries and spatial containment
-│   ├── symptoms.js                   # Groq LLM + offline clinical NLP triage & matching
-│   └── user.js                       # Saved hospital toggles and user profile
-├── importHospitals.js                # Dataset transformation & import pipeline (1,021 facilities)
-├── seedBoundaries.js                 # District boundary polygon seeder
-├── seedSymptoms.js                   # Clinical symptom taxonomy seeder
-├── index.js                          # Express application entry point & CORS
-└── .env                              # Environment configuration
-```
+[index.js](index.js) mounts 7 Express routers under /api after CORS, cookie parsing and JSON parsing. The routers implement 34 REST operations including 29 protected by bearer authentication. Totals are 16 GET, 13 POST, 4 PUT and 1 DELETE. The root status route is separate. Paths below are relative to each prefix.
 
----
+|Prefix and implementation|GET|POST|PUT|DELETE|
+|---|---|---|---|---|
+|[/api/auth](routes/auth.js)|me|register, login, google, refresh, logout|—|—|
+|[/api/hospitals](routes/hospitals.js)|nearby, search, :id|submit, upload-image|:id/edit|—|
+|[/api/spatial](routes/spatial.js)|boundaries, within-boundary, smart-nearby, boundary-count, distances, radius-comparison|crud-demo|—|—|
+|[/api/symptoms](routes/symptoms.js)|/|match, analyze, seed|—|—|
+|[/api/ratings](routes/ratings.js)|:hospitalId/mine|:hospitalId|—|—|
+|[/api/user](routes/user.js)|saved|saved/:hospitalId|—|—|
+|[/api/admin](routes/admin.js)|pending, all, users|—|approve/:id, reject/:id, users/:id/promote|delete/:id|
 
-## Getting Started
+The five auth POST routes do not require a bearer header. Refresh requires its cookie. For protected operations send `Authorization: Bearer <access-token>`. For example, GET /api/hospitals/search accepts lng, lat, radius in meters and optional category.
 
-### Prerequisites
-- Node.js v18.x or above
-- A MongoDB Atlas cluster (with support for `2dsphere` indexes)
-- A Cloudinary account (for image uploads)
-- A Groq API key (optional — offline clinical triage operates independently)
+## Identity and sessions
 
-### Installation
+Password sign-in uses bcrypt. Google OAuth2 sign-in exchanges the browser's Google access token for a local JWT pair after a UserInfo lookup by the server. [Token utilities](utils/tokens.js) issue a short-lived access JWT and an HttpOnly refresh cookie. The [User model](models/User.js) stores SHA-256 refresh hashes, expiry and family metadata. Refresh rotates the token. Reuse of a valid token whose hash is missing triggers token-family invalidation. Logout removes the matching stored hash and clears the cookie. Issued access tokens can remain valid until expiry.
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/Varunesh07/KidSure-Backend.git
-   cd KidSure-Backend
-   ```
+[Authorization middleware](middleware/authMiddleware.js) loads the current user and enforces 3 roles. Users can discover, save and rate hospitals. Hospital admins can submit listings, upload covers and edit their own listings. Superadmins can also moderate listings, manage roles and seed symptoms.
 
-2. **Install dependencies:**
-   ```bash
-   npm install
-   ```
+Production mode switches the cookie from SameSite=Lax to SameSite=None with Secure. The current credentialed CORS policy reflects origins. Review allowed origins, self-registration of hospital admins and the authenticated CRUD demo before exposing a deployment.
 
-3. **Configure Environment Variables (`.env`):**
-   Create a `.env` file in the root directory:
-   ```env
-   # MongoDB Atlas Connection URI
-   MONGO_URI=mongodb+srv://<username>:<password>@cluster0.xxxxx.mongodb.net/?appName=Cluster0
+## MongoDB and recommendations
 
-   # Server Port & Secret
-   PORT=5000
-   JWT_SECRET=your_long_random_secret_token_here
+The [models](models) define 5 collections and 7 secondary indexes, including 2 geospatial indexes. These are schema declarations. Confirm actual indexes in your own database.
 
-   # Client Origin
-   CLIENT_URL=http://localhost:5173
+|Model|Declared indexes|
+|---|---|
+|Hospital|location 2dsphere, district ascending|
+|Boundary|boundary 2dsphere, unique name|
+|User|unique email|
+|Symptom|unique name|
+|Rating|unique compound user and hospital|
 
-   # Groq Cloud API Key
-   GROQ_API_KEY=gsk_your_groq_api_key_here
+- GeoJSON Points use longitude then latitude. $near orders approved hospitals by proximity. Smart nearby uses $geoNear with a default 10 km radius and retries at 50 km if empty. District containment uses $geoWithin. Aggregations group district totals and compare overlapping 2, 5 and 10 km lists via $facet.
+- Structured matching sums weighted symptom tags, retrieves up to 20 nearby hospitals matching either of the two highest-scoring specialties and returns up to 5 ranked by summed category weights.
+- Free text uses Groq when configured and keyword fallback on failure or empty output. Up to 15 nearby results receive a uniform display score. These suggestions do not measure clinical confidence.
 
-   # Google OAuth Client ID
-   GOOGLE_CLIENT_ID=your_google_client_id.apps.googleusercontent.com
+## Data and offline checks
 
-   # Cloudinary Media Storage
-   CLOUDINARY_CLOUD_NAME=your_cloud_name
-   CLOUDINARY_API_KEY=your_cloudinary_key
-   CLOUDINARY_API_SECRET=your_cloudinary_secret
-   ```
+[District data](data/all_district_boundaries.json) contains 38 boundary entries read by seedBoundaries.js. The development workspace also contains 1,000 hospital entries in `../tamil_nadu_1000_hospitals.json`. This separate file is outside the repository and is expected by importHospitals.js. Neither count establishes live coverage. Imports write data. The hospital seed and symptom seed clear existing records. Avoid running them on shared databases.
 
-4. **Start the development server:**
-   ```bash
-   npm run dev
-   ```
-
-   Expected output:
-   ```text
-   Connected to MongoDB Atlas
-   Server running on port 5000
-   ```
-
----
-
-## Data Pipelines & Seeding
-
-The platform includes automated scripts to seed facilities, district boundaries, and clinical symptoms:
-
-- **1,021 Healthcare Facilities**:
-  ```bash
-  node importHospitals.js
-  ```
-- **38 District Polygon Boundaries**:
-  ```bash
-  node seedBoundaries.js
-  ```
-- **Clinical Symptoms & Urgency Weights**:
-  ```bash
-  node seedSymptoms.js
-  ```
-
----
-
-## API Reference
-
-### Geospatial & Hospital Routes (`/api/hospitals`)
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| `GET` | `/nearby?lat=&lng=&radius=` | Proximity search with automatic 10km ➔ 50km fallback | Public |
-| `GET` | `/search?q=&category=&district=` | Full-text and district/category search | Public |
-| `GET` | `/:id` | Full hospital details & pediatric capabilities | Public |
-| `POST` | `/submit` | Submit a new hospital listing | Hospital Admin |
-| `PUT` | `/:id/edit` | Update hospital details | Hospital Admin |
-
-### Spatial & Boundary Intelligence (`/api/spatial`)
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| `GET` | `/boundaries` | All 38 district GeoJSON polygon boundaries | Public |
-| `GET` | `/boundaries/:district` | Specific district GeoJSON polygon | Public |
-| `GET` | `/containment?lat=&lng=` | Detects district from coordinates via `$geoWithin` | Public |
-
-### Symptom Triage & AI Routing (`/api/symptoms`)
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| `GET` | `/` | Retrieve all 27 clinical symptoms grouped by system | Public |
-| `POST` | `/match` | Rank hospitals matching selected symptoms + coordinates | Public |
-| `POST` | `/analyze` | Hybrid Groq LLM + offline clinical NLP triage | Public |
-
-### Authentication (`/api/auth`)
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| `POST` | `/register` | Create a new user account | Public |
-| `POST` | `/login` | Authenticate with email/password and obtain JWT | Public |
-| `POST` | `/google` | Google OAuth 2.0 one-tap authentication | Public |
-| `GET` | `/me` | Get current authenticated user profile | User |
-
-### Administration (`/api/admin`)
-| Method | Endpoint | Description | Auth |
-|---|---|---|---|
-| `GET` | `/pending` | List submitted hospitals awaiting approval | Superadmin |
-| `PUT` | `/approve/:id` | Approve hospital listing for public discovery | Superadmin |
-| `PUT` | `/reject/:id` | Reject submission with explanation | Superadmin |
-| `GET` | `/users` | List all users and managed hospitals | Superadmin |
-| `PUT` | `/promote/:id` | Update user access role | Superadmin |
-
----
-
-## Deployment Configuration
-
-- **Render / Production Hosting**: Ensure `MONGO_URI` points to the active Atlas cluster containing the `2dsphere` indexes.
-- **CORS Handling**: Configured with dynamic origin resolution (`origin: true`, `credentials: true`) to support web, mobile, and custom domains without cross-origin friction.
+With local signing secrets configured, run `node test/refreshToken.test.js` for 8 offline scenarios covering token generation, cookies, expiry, simulated rotation, replay, logout, tampering and duration parsing. The npm test script is a placeholder. testSpatial.js connects to the configured database and is excluded from offline checks.
