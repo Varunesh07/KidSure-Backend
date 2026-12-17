@@ -9,12 +9,17 @@ const router = express.Router()
 // returns all hospitals waiting for approval
 router.get('/pending', protect, superAdminOnly, async (req, res) => {
   try {
-    const hospitals = await Hospital.find({ status: 'pending' })
-      .populate('submittedBy', 'name email phone')
-      .sort({ createdAt: 1 }) // oldest first so nothing gets buried
+    const [hospitals, approved, rejected] = await Promise.all([
+      Hospital.find({ status: 'pending' })
+        .populate('submittedBy', 'name email phone')
+        .sort({ createdAt: 1 }),
+      Hospital.countDocuments({ status: 'approved' }),
+      Hospital.countDocuments({ status: 'rejected' }),
+    ])
 
     return res.status(200).json({
       count: hospitals.length,
+      summary: { approved, rejected },
       hospitals,
     })
   } catch (err) {
@@ -120,7 +125,7 @@ router.delete('/delete/:id', protect, superAdminOnly, async (req, res) => {
     }
 
     // unlink from the hospital_admin's profile
-    await User.findByIdAndUpdate(hospital.submittedBy, {
+    await User.updateOne({ _id: hospital.submittedBy, managedHospital: hospital._id }, {
       managedHospital: null,
     })
 

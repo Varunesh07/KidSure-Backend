@@ -50,7 +50,8 @@ const importHospitals = async () => {
           'location.coordinates': h.coordinates,
         },
         update: {
-          $set: {
+          // Reimports must preserve existing ownership, review status and edits.
+          $setOnInsert: {
             name: h.name,
             address: h.address,
             district: h.district || 'Tamil Nadu',
@@ -77,7 +78,7 @@ const importHospitals = async () => {
     const result = await Hospital.bulkWrite(bulkOps, { ordered: false })
     console.log('Bulk write completed successfully:')
     console.log(`- Inserted / Upserted: ${result.upsertedCount}`)
-    console.log(`- Matched / Updated: ${result.matchedCount}`)
+    console.log(`- Existing listings skipped: ${result.matchedCount}`)
 
     const totalCount = await Hospital.countDocuments()
     console.log(`\n🎉 Total hospitals in KidSure database: ${totalCount}`)
