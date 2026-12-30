@@ -1,3 +1,4 @@
+import { decide, privateFields } from '../utils/reviews.js'
 import express from 'express'
 import Hospital from '../models/Hospital.js'
 import User from '../models/User.js'
@@ -10,13 +11,16 @@ const router = express.Router()
 router.get('/pending', protect, superAdminOnly, async (req, res) => {
   try {
     const [hospitals, approved, rejected] = await Promise.all([
-      Hospital.find({ status: 'pending' })
+      Hospital.find({ $or: [{ status: 'pending' }, { status: 'approved', 'review.state': 'pending' }] })
+        .select(privateFields)
         .populate('submittedBy', 'name email phone')
         .sort({ createdAt: 1 }),
       Hospital.countDocuments({ status: 'approved' }),
       Hospital.countDocuments({ status: 'rejected' }),
     ])
 
+    hospitals.sort((a, b) => Number(!!b.review?.priority) - Number(!!a.review?.priority) ||
+      (a.review?.submittedAt ?? a.createdAt) - (b.review?.submittedAt ?? b.createdAt))
     return res.status(200).json({
       count: hospitals.length,
       summary: { approved, rejected },
@@ -50,69 +54,8 @@ router.get('/all', protect, superAdminOnly, async (req, res) => {
   }
 })
 
-// PUT /api/admin/approve/:id
-// superadmin approves a pending hospital
-router.put('/approve/:id', protect, superAdminOnly, async (req, res) => {
-  try {
-    const hospital = await Hospital.findById(req.params.id)
-
-    if (!hospital) {
-      return res.status(404).json({ message: 'Hospital not found' })
-    }
-
-    if (hospital.status === 'approved') {
-      return res.status(400).json({ message: 'Hospital is already approved' })
-    }
-
-    hospital.status = 'approved'
-    hospital.approvedAt = new Date()
-    hospital.rejectionReason = '' // clear any previous rejection reason
-    await hospital.save()
-
-    return res.status(200).json({
-      message: 'Hospital approved successfully',
-      hospital,
-    })
-  } catch (err) {
-    console.error(err)
-    return res.status(500).json({ message: 'Server error approving hospital' })
-  }
-})
-
-// PUT /api/admin/reject/:id
-// superadmin rejects a pending hospital with a reason
-router.put('/reject/:id', protect, superAdminOnly, async (req, res) => {
-  try {
-    const { reason } = req.body
-
-    if (!reason || reason.trim() === '') {
-      return res.status(400).json({ message: 'Rejection reason is required' })
-    }
-
-    const hospital = await Hospital.findById(req.params.id)
-
-    if (!hospital) {
-      return res.status(404).json({ message: 'Hospital not found' })
-    }
-
-    if (hospital.status === 'rejected') {
-      return res.status(400).json({ message: 'Hospital is already rejected' })
-    }
-
-    hospital.status = 'rejected'
-    hospital.rejectionReason = reason.trim()
-    hospital.approvedAt = null
-    await hospital.save()
-
-    return res.status(200).json({
-      message: 'Hospital rejected',
-      hospital,
-    })
-  } catch (err) {
-    console.error(err)
-    return res.status(500).json({ message: 'Server error rejecting hospital' })
-  }
-})
+router.put('/approve/:id', protect, superAdminOnly, decide)
+router.put('/reject/:id', protect, superAdminOnly, decide)
 
 // DELETE /api/admin/delete/:id
 // superadmin permanently deletes a hospital

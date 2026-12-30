@@ -1,3 +1,4 @@
+import { changesFor, conflict, privateFields, transition } from '../utils/reviews.js'
 import express from 'express'
 import Hospital from '../models/Hospital.js'
 import {
@@ -117,6 +118,11 @@ router.get('/search', protect, async (req, res) => {
 // hospital detail page
 router.get('/:id', protect, async (req, res) => {
   try {
+    if (req.query.review === '1') {
+      const listing = await Hospital.findOne({ _id: req.params.id, submittedBy: req.user._id }).select(privateFields)
+      if (!listing) return res.status(404).json({ message: 'Hospital not found' })
+      return res.json(listing)
+    }
     const hospital = await Hospital.findById(req.params.id).populate('submittedBy', 'name email')
 
     if (!hospital) {
@@ -125,7 +131,7 @@ router.get('/:id', protect, async (req, res) => {
 
     // Only allow viewing unapproved hospitals if the user is the owner or a superadmin
     if (hospital.status !== 'approved') {
-      const isOwner = hospital.submittedBy._id.toString() === req.user._id.toString();
+      const isOwner = hospital.submittedBy?._id.toString() === req.user._id.toString();
       const isSuperAdmin = req.user.role === 'superadmin';
       
       if (!isOwner && !isSuperAdmin) {
@@ -164,8 +170,6 @@ router.post('/submit', protect, hospitalAdminOnly, async (req, res) => {
 
     // check if this hospital_admin already submitted a hospital
     const existing = await Hospital.findOne({ submittedBy: req.user._id })
-    console.log('user id:', req.user._id)
-    console.log('existing hospital found:', existing)
     if (existing) {
       return res
         .status(400)
@@ -187,6 +191,7 @@ router.post('/submit', protect, hospitalAdminOnly, async (req, res) => {
       isEmergency: isEmergency || false,
       status: 'pending', // always starts as pending
       submittedBy: req.user._id,
+      history: [{ actor: req.user._id, at: new Date(), action: 'submitted', revision: 0 }],
     })
 
     // link hospital to the admin's profile
@@ -208,7 +213,7 @@ router.post('/submit', protect, hospitalAdminOnly, async (req, res) => {
 // hospital_admin edits their own listing
 router.put('/:id/edit', protect, hospitalAdminOnly, async (req, res) => {
   try {
-    const hospital = await Hospital.findById(req.params.id)
+    const hospital = await Hospital.findById(req.params.id).select(privateFields)
 
     if (!hospital) {
       return res.status(404).json({ message: 'Hospital not found' })
@@ -221,47 +226,29 @@ router.put('/:id/edit', protect, hospitalAdminOnly, async (req, res) => {
         .json({ message: 'You can only edit your own hospital listing' })
     }
 
-    const {
-      name,
-      address,
-      phone,
-      coverImage,
-      categories,
-      operatingHours,
-      is24x7,
-      isEmergency,
-    } = req.body
-
-    const { coordinates } = req.body
-    if (coordinates !== undefined) {
-      if (!Array.isArray(coordinates) || coordinates.length !== 2 ||
-          !coordinates.every(Number.isFinite) ||
-          Math.abs(coordinates[0]) > 180 || Math.abs(coordinates[1]) > 90) {
-        return res.status(400).json({ message: 'Invalid hospital coordinates' })
-      }
-      hospital.location = { type: 'Point', coordinates }
+    if (req.body?.revision !== (hospital.revision ?? 0)) {
+      return res.status(409).json({ message: conflict })
     }
-
-    // only update fields that were actually sent
-    if (name) hospital.name = name
-    if (address) hospital.address = address
-    if (phone) hospital.phone = phone
-    if (coverImage) hospital.coverImage = coverImage
-    if (categories) hospital.categories = categories
-    if (operatingHours) hospital.operatingHours = operatingHours
-    if (is24x7 !== undefined) hospital.is24x7 = is24x7
-    if (isEmergency !== undefined) hospital.isEmergency = isEmergency
-
-    // editing puts it back to pending for re-approval
-    hospital.status = 'pending'
-    hospital.approvedAt = null
-
-    const updated = await hospital.save()
-
-    return res.status(200).json({
-      message: 'Hospital updated, awaiting re-approval',
-      hospital: updated,
-    })
+    const live = hospital.status === 'approved'
+    if (live && hospital.review?.state === 'pending') {
+      return res.status(409).json({ message: 'An update is already awaiting review.' })
+    }
+    let changes
+    try {
+      changes = changesFor(hospital, req.body)
+    } catch (error) {
+      return res.status(400).json({ message: error.message })
+    }
+    const fields = Object.keys(changes)
+    if (!fields.length) return res.status(400).json({ message: 'No changes to submit.' })
+    const priority = changes.isEmergency === false || changes.is24x7 === false ||
+      fields.includes('operatingHours')
+    const set = live
+      ? { review: { state: 'pending', changes, submittedAt: new Date(), priority } }
+      : { ...changes, status: 'pending', approvedAt: null }
+    const updated = await transition(hospital, req.user._id, 'submitted', fields, set)
+    if (!updated) return res.status(409).json({ message: conflict })
+    return res.json({ message: 'Submitted for review', hospital: updated })
   } catch (err) {
     console.error(err)
     return res.status(500).json({ message: 'Server error updating hospital' })

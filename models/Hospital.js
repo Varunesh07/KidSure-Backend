@@ -121,7 +121,31 @@ const hospitalSchema = new mongoose.Schema(
       required: true,
     },
 
+    // Kept out of public queries, including populated bookmarks.
+    revision: { type: Number, default: 0, select: false },
+    review: {
+      type: new mongoose.Schema({
+        state: { type: String, enum: ['pending', 'rejected'], required: true },
+        changes: mongoose.Schema.Types.Mixed,
+        submittedAt: Date,
+        priority: Boolean,
+      }, { _id: false }),
+      select: false,
+    },
+    history: {
+      type: [new mongoose.Schema({
+        actor: mongoose.Schema.Types.ObjectId,
+        at: Date,
+        action: String,
+        revision: Number,
+        reason: String,
+        fields: [String],
+      }, { _id: false })],
+      default: undefined,
+      select: false,
+    },
     rejectionReason: {
+      select: false,
       type: String,
       default: '',
     },

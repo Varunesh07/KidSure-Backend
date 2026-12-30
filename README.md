@@ -6,6 +6,18 @@ A high-performance, location-aware paediatric healthcare discovery platform. Bui
 
 ---
 
+## Hospital review workflow
+
+Deploy the API before the matching frontend. Refresh open admin tabs. Earlier clients omit the required revision and receive HTTP 409 on edits and decisions.
+
+- New submissions stay hidden until approved. Edits to approved listings are stored as private field changes. The published data stays searchable through review and rejection.
+- Owners use `GET /api/hospitals/:id?review=1` for the private proposal, feedback and revision. Send that numeric revision with `PUT /api/hospitals/:id/edit`. One live listing can have one pending update. After rejection, resubmit the full corrected proposal.
+- Superadmins use `GET /api/admin/pending`. New listings have pending status. Updates have approved status and a pending review. Reduced emergency or 24-hour availability and schedule changes get priority. Live counts include listings with pending edits.
+- Send the displayed revision to `PUT /api/admin/approve/:id` or `PUT /api/admin/reject/:id`. Rejection requires a reason of 1–1,000 characters. Reload on HTTP 409 and review the latest version before deciding again.
+- Conditional single-document writes update the revision and retain the latest 100 review events with actor ID, action, time, changed field names and rejection reason. Existing records start at revision zero. The system cannot reconstruct details overwritten by earlier versions.
+
+Run `node test/stagedReviews.integration.js` with a local MongoDB server on port 27017 or set TEST_MONGO_PORT. This test uses loopback and a random disposable database. It never reads MONGO_URI.
+
 ## Key Features
 
 ### 🌟 Recently Integrated (`feature/hospital-discovery`)
