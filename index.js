@@ -12,6 +12,7 @@ import ratingRoutes from './routes/ratings.js'
 import adminRoutes from './routes/admin.js'
 import userRoutes from './routes/user.js'
 import spatialRoutes from './routes/spatial.js'
+import notifications from './routes/notifications.js'
 
 const app = express()
 
@@ -33,6 +34,7 @@ app.use('/api/ratings', ratingRoutes)
 app.use('/api/admin', adminRoutes)
 app.use('/api/user', userRoutes)
 app.use('/api/spatial', spatialRoutes)
+app.use('/api/notifications', notifications)
 
 // health check — Render and UptimeRobot ping this to keep the server awake
 app.get('/', (req, res) => {

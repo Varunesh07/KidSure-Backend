@@ -1,4 +1,6 @@
 import { changesFor, conflict, privateFields, transition } from '../utils/reviews.js'
+import mongoose from 'mongoose'
+import { notifyReviewers } from '../utils/notifications.js'
 import express from 'express'
 import Hospital, { published } from '../models/Hospital.js'
 import {
@@ -178,29 +180,33 @@ router.post('/submit', protect, hospitalAdminOnly, async (req, res) => {
         .json({ message: 'You have already submitted a hospital listing' })
     }
 
-    const hospital = await Hospital.create({
-      name,
-      address,
-      district: req.body.district,
-      phone,
-      coverImage: coverImage || '',
-      location: {
-        type: 'Point',
-        coordinates: coordinates, // [lng, lat]
-      },
-      categories: categories || [],
-      operatingHours: operatingHours || [],
-      is24x7: is24x7 || false,
-      isEmergency: isEmergency || false,
-      status: 'pending', // always starts as pending
-      submittedBy: req.user._id,
-      history: [{ actor: req.user._id, at: new Date(), action: 'submitted', revision: 0 }],
-    })
+    const hospital = await mongoose.connection.transaction(async session => {
+      const [listing] = await Hospital.create([{
+        name,
+        address,
+        district: req.body.district,
+        phone,
+        coverImage: coverImage || '',
+        location: {
+          type: 'Point',
+          coordinates: coordinates, // [lng, lat]
+        },
+        categories: categories || [],
+        operatingHours: operatingHours || [],
+        is24x7: is24x7 || false,
+        isEmergency: isEmergency || false,
+        status: 'pending', // always starts as pending
+        submittedBy: req.user._id,
+        history: [{ actor: req.user._id, at: new Date(), action: 'submitted', revision: 0 }],
+      }], { session })
 
-    // Catalog submissions by superadmins must not claim the one-clinic profile.
-    if (individual) {
-      await User.findByIdAndUpdate(req.user._id, { managedHospital: hospital._id })
-    }
+      // Catalog submissions by superadmins must not claim the one-clinic profile.
+      if (individual) {
+        await User.findByIdAndUpdate(req.user._id, { managedHospital: listing._id }, { session })
+      }
+      await notifyReviewers(listing, session)
+      return listing
+    })
 
     return res.status(201).json({
       message: 'Hospital submitted successfully, awaiting approval',

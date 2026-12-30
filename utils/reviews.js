@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import Hospital from '../models/Hospital.js'
+import mongoose from 'mongoose'
+import { notifyOwner, notifyReviewers } from './notifications.js'
 
 export const privateFields = '+revision +review +history +rejectionReason +disabledReason +disabledAt'
 export const conflict = 'This submission changed. Refresh and review the latest version.'
@@ -42,11 +44,18 @@ export function transition(hospital, actor, action, fields, set, reason = '') {
     revision: revision || { $in: [null, 0] },
   }
   const entry = { actor, action, fields, reason, revision: revision + 1, at: new Date() }
-  return Hospital.findOneAndUpdate(filter, {
-    $set: { ...set, rejectionReason: reason },
-    $inc: { revision: 1 },
-    $push: { history: { $each: [entry], $slice: -100 } },
-  }, { returnDocument: 'after', runValidators: true }).select(privateFields)
+  return mongoose.connection.transaction(async session => {
+    const updated = await Hospital.findOneAndUpdate(filter, {
+      $set: { ...set, rejectionReason: reason },
+      $inc: { revision: 1 },
+      $push: { history: { $each: [entry], $slice: -100 } },
+    }, { returnDocument: 'after', runValidators: true, session }).select(privateFields)
+    if (updated) {
+      if (action === 'submitted') await notifyReviewers(updated, session)
+      else await notifyOwner(updated, actor, hospital.status === 'approved' ? 'update ' + action : action, reason, session)
+    }
+    return updated
+  })
 }
 
 export async function decide(req, res) {

@@ -18,6 +18,7 @@ import spatial from '../routes/spatial.js'
 import symptoms from '../routes/symptoms.js'
 import user from '../routes/user.js'
 import ratings from '../routes/ratings.js'
+import notifications from '../routes/notifications.js'
 
 test('directory, visibility, approval, transaction rollback and deletion', async t => {
   const port = Number(process.env.TEST_MONGO_PORT || 27017)
@@ -35,7 +36,7 @@ test('directory, visibility, approval, transaction rollback and deletion', async
   process.env.GROQ_API_KEY = ''
   const app = express()
   app.use(express.json())
-  for (const [key, router] of Object.entries({ admin, hospitals, spatial, symptoms, user, ratings })) {
+  for (const [key, router] of Object.entries({ admin, hospitals, spatial, symptoms, user, ratings, notifications })) {
     app.use('/' + key, router)
   }
   const server = app.listen(0, '127.0.0.1')
@@ -139,4 +140,17 @@ test('directory, visibility, approval, transaction rollback and deletion', async
   assert.equal(added.data.hospital.status, 'pending')
   assert.equal((await User.findById(root.id)).managedHospital, null)
   assert.equal((await root('/admin/all?district=chennai')).data.count, 1)
+  const inbox = (await owner('/notifications')).data
+  assert.equal(inbox.unread, 4)
+  assert.ok(inbox.notifications.some(n => n.message.includes(reason)))
+  assert.ok(inbox.notifications.some(n => n.title === 'Hospital update approved'))
+  assert.equal((await root('/notifications')).data.unread, 1)
+  assert.equal((await parent('/notifications')).code, 403)
+  const idToRead = inbox.notifications[0]._id
+  assert.equal((await root('/notifications/' + idToRead + '/read', {})).code, 404)
+  assert.equal((await owner('/notifications/' + idToRead + '/read', {})).code, 200)
+  assert.equal((await owner('/notifications')).data.unread, 3)
+  assert.equal((await owner('/notifications/read-all', {})).code, 200)
+  assert.equal((await owner('/notifications')).data.unread, 0)
+  assert.equal((await owner('/notifications')).data.count, 4)
 })

@@ -4,6 +4,7 @@ import Hospital from '../models/Hospital.js'
 import User from '../models/User.js'
 import Rating from '../models/Rating.js'
 import ManagementEvent from '../models/ManagementEvent.js'
+import { notifyOwner } from '../utils/notifications.js'
 import { protect, superAdminOnly } from '../middleware/authMiddleware.js'
 import { conflict, privateFields } from '../utils/reviews.js'
 
@@ -107,6 +108,7 @@ function manage(action) {
           }, { session })
         }
         await ManagementEvent.create([{ hospital: h._id, name: h.name, actor, action, reason: note }], { session })
+        await notifyOwner(h, actor, action, note, session)
         return [200, 'Hospital ' + action + '.']
       })
       res.status(result[0]).json({ message: result[1] })
