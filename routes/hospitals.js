@@ -232,6 +232,16 @@ router.put('/:id/edit', protect, hospitalAdminOnly, async (req, res) => {
       isEmergency,
     } = req.body
 
+    const { coordinates } = req.body
+    if (coordinates !== undefined) {
+      if (!Array.isArray(coordinates) || coordinates.length !== 2 ||
+          !coordinates.every(Number.isFinite) ||
+          Math.abs(coordinates[0]) > 180 || Math.abs(coordinates[1]) > 90) {
+        return res.status(400).json({ message: 'Invalid hospital coordinates' })
+      }
+      hospital.location = { type: 'Point', coordinates }
+    }
+
     // only update fields that were actually sent
     if (name) hospital.name = name
     if (address) hospital.address = address
