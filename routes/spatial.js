@@ -1,5 +1,5 @@
 import express from 'express'
-import Hospital from '../models/Hospital.js'
+import Hospital, { published } from '../models/Hospital.js'
 import Boundary from '../models/Boundary.js'
 import { protect, superAdminOnly } from '../middleware/authMiddleware.js'
 
@@ -36,7 +36,7 @@ router.get('/within-boundary', protect, async (req, res) => {
     }
 
     const hospitals = await Hospital.find({
-      status: 'approved',
+      ...published(),
       location: {
         $geoWithin: {
           $geometry: boundaryDoc.boundary,
@@ -84,7 +84,7 @@ router.get('/smart-nearby', protect, async (req, res) => {
             distanceField: 'distanceMeters',
             spherical: true,
             maxDistance: radiusMeters,
-            query: { status: 'approved' },
+            query: published(),
           },
         },
         {
@@ -160,6 +160,7 @@ router.get('/boundary-count', protect, async (req, res) => {
     const result = await Hospital.aggregate([
       {
         $match: {
+          ...published(),
           location: {
             $geoWithin: {
               $geometry: boundaryDoc.boundary,
@@ -213,6 +214,7 @@ router.get('/distances', protect, async (req, res) => {
           },
           distanceField: 'distanceMeters',
           spherical: true,
+          query: published(),
         },
       },
       {
@@ -262,6 +264,7 @@ router.get('/radius-comparison', protect, async (req, res) => {
             coordinates: [parseFloat(lng), parseFloat(lat)],
           },
           distanceField: 'dist',
+          query: published(),
           spherical: true,
           maxDistance: 15000, // up to 15km
         },

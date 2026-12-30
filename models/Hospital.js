@@ -1,5 +1,8 @@
 import mongoose from 'mongoose'
 
+// Legacy listings have no isActive flag.
+export const published = () => ({ status: 'approved', isActive: { $ne: false } })
+
 const operatingHourSchema = new mongoose.Schema({
   day: {
     type: String,
@@ -120,6 +123,11 @@ const hospitalSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+
+    isActive: { type: Boolean, default: true },
+    disabledReason: { type: String, select: false },
+    disabledAt: { type: Date, select: false },
+    disabledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', select: false },
 
     // Kept out of public queries, including populated bookmarks.
     revision: { type: Number, default: 0, select: false },

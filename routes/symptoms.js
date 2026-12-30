@@ -1,6 +1,6 @@
 import express from 'express'
 import Symptom from '../models/Symptom.js'
-import Hospital from '../models/Hospital.js'
+import Hospital, { published } from '../models/Hospital.js'
 import { protect, superAdminOnly } from '../middleware/authMiddleware.js'
 
 const router = express.Router()
@@ -74,7 +74,7 @@ router.post('/match', protect, async (req, res) => {
     // step 4 — geo query hospitals that have those specialisations nearby
     const runGeoQuery = async (maxDist) => {
       return await Hospital.find({
-        status: 'approved',
+        ...published(),
         categories: { $in: topSpecialisations },
         location: {
           $near: {
@@ -234,7 +234,7 @@ Never return markdown, conversational text, or medical advice.`
     // Now query MongoDB for hospitals that match those exact strictly spelled categories
     const runAiGeoQuery = async (maxDist) => {
       return await Hospital.find({
-        status: 'approved',
+        ...published(),
         categories: { $in: matchedSpecialisations },
         location: {
           $near: {

@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
 import Hospital from '../models/Hospital.js'
 
-export const privateFields = '+revision +review +history +rejectionReason'
+export const privateFields = '+revision +review +history +rejectionReason +disabledReason +disabledAt'
 export const conflict = 'This submission changed. Refresh and review the latest version.'
-const editable = ['name', 'address', 'phone', 'coverImage', 'categories',
+const editable = ['name', 'address', 'district', 'phone', 'coverImage', 'categories',
   'operatingHours', 'is24x7', 'isEmergency', 'location']
 
 export function changesFor(hospital, body) {

@@ -1,6 +1,6 @@
 import { changesFor, conflict, privateFields, transition } from '../utils/reviews.js'
 import express from 'express'
-import Hospital from '../models/Hospital.js'
+import Hospital, { published } from '../models/Hospital.js'
 import {
   protect,
   hospitalAdminOnly,
@@ -29,7 +29,7 @@ router.get('/nearby', protect, async (req, res) => {
 
     const findHospitals = async (maxDist) => {
       return await Hospital.find({
-        status: 'approved',
+        ...published(),
         location: {
           $near: {
             $geometry: {
@@ -88,7 +88,7 @@ router.get('/search', protect, async (req, res) => {
 
     // build the query object dynamically
     const query = {
-      status: 'approved',
+      ...published(),
       location: {
         $near: {
           $geometry: {
@@ -118,7 +118,9 @@ router.get('/search', protect, async (req, res) => {
 // hospital detail page
 router.get('/:id', protect, async (req, res) => {
   try {
+    const canManage = req.user.role === 'hospital_admin' || req.user.role === 'superadmin'
     if (req.query.review === '1') {
+      if (!canManage) return res.status(404).json({ message: 'Hospital not found' })
       const listing = await Hospital.findOne({ _id: req.params.id, submittedBy: req.user._id }).select(privateFields)
       if (!listing) return res.status(404).json({ message: 'Hospital not found' })
       return res.json(listing)
@@ -130,8 +132,8 @@ router.get('/:id', protect, async (req, res) => {
     }
 
     // Only allow viewing unapproved hospitals if the user is the owner or a superadmin
-    if (hospital.status !== 'approved') {
-      const isOwner = hospital.submittedBy?._id.toString() === req.user._id.toString();
+    if (hospital.status !== 'approved' || hospital.isActive === false) {
+      const isOwner = canManage && hospital.submittedBy?._id.toString() === req.user._id.toString();
       const isSuperAdmin = req.user.role === 'superadmin';
       
       if (!isOwner && !isSuperAdmin) {
@@ -169,8 +171,8 @@ router.post('/submit', protect, hospitalAdminOnly, async (req, res) => {
     }
 
     // check if this hospital_admin already submitted a hospital
-    const existing = await Hospital.findOne({ submittedBy: req.user._id })
-    if (existing) {
+    const individual = req.user.role === 'hospital_admin'
+    if (individual && await Hospital.exists({ submittedBy: req.user._id })) {
       return res
         .status(400)
         .json({ message: 'You have already submitted a hospital listing' })
@@ -179,6 +181,7 @@ router.post('/submit', protect, hospitalAdminOnly, async (req, res) => {
     const hospital = await Hospital.create({
       name,
       address,
+      district: req.body.district,
       phone,
       coverImage: coverImage || '',
       location: {
@@ -194,10 +197,10 @@ router.post('/submit', protect, hospitalAdminOnly, async (req, res) => {
       history: [{ actor: req.user._id, at: new Date(), action: 'submitted', revision: 0 }],
     })
 
-    // link hospital to the admin's profile
-   await User.findByIdAndUpdate(req.user._id, {
-     managedHospital: hospital._id,
-   })
+    // Catalog submissions by superadmins must not claim the one-clinic profile.
+    if (individual) {
+      await User.findByIdAndUpdate(req.user._id, { managedHospital: hospital._id })
+    }
 
     return res.status(201).json({
       message: 'Hospital submitted successfully, awaiting approval',

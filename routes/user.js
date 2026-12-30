@@ -1,6 +1,6 @@
 import express from 'express'
 import User from '../models/User.js'
-import Hospital from '../models/Hospital.js'
+import Hospital, { published } from '../models/Hospital.js'
 import { protect } from '../middleware/authMiddleware.js'
 
 const router = express.Router()
@@ -11,7 +11,7 @@ router.get('/saved', protect, async (req, res) => {
   try {
     const user = await User.findById(req.user._id).populate({
       path: 'savedHospitals',
-      match: { status: 'approved' }, // only return approved ones
+      match: published(), // only return approved ones
     })
 
     return res.status(200).json(user.savedHospitals)
@@ -31,7 +31,7 @@ router.post('/saved/:hospitalId', protect, async (req, res) => {
 
     const hospital = await Hospital.findOne({
       _id: hospitalId,
-      status: 'approved',
+      ...published(),
     })
 
     if (!hospital) {

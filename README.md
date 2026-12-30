@@ -216,10 +216,24 @@ The platform includes automated scripts to seed facilities, district boundaries,
 | Method | Endpoint | Description | Auth |
 |---|---|---|---|
 | `GET` | `/pending` | List submitted hospitals awaiting approval | Superadmin |
+| `GET` | `/all` | Search the directory, 20 results per page | Superadmin |
+| `GET` | `/hospitals/:id` | Inspect the listing, submitter, proposal and history | Superadmin |
+| `PUT` | `/disable/:id` | Hide the listing and record the reason | Superadmin |
+| `PUT` | `/enable/:id` | Remove the visibility restriction | Superadmin |
+| `DELETE` | `/delete/:id` | Remove the hospital, ratings, bookmarks and management links | Superadmin |
+| `GET` | `/activity` | Page through enable, disable and deletion events | Superadmin |
 | `PUT` | `/approve/:id` | Approve hospital listing for public discovery | Superadmin |
 | `PUT` | `/reject/:id` | Reject submission with explanation | Superadmin |
 | `GET` | `/users` | List all users and managed hospitals | Superadmin |
-| `PUT` | `/promote/:id` | Update user access role | Superadmin |
+| `PUT` | `/users/:id/promote` | Promote a user to hospital admin | Superadmin |
+
+Directory filters include `q` (name, address or district), `district` (district or address), `owner` (submitter name or email), `status`, `specialty`, `active=yes|no`, `emergency=yes|no` and `duplicates=yes`. Both paged endpoints accept `page` starting at 1. Duplicate grouping compares trimmed lowercase names and addresses before filters. It does not establish shared identity.
+
+Use the numeric `revision` from the detail response for enable, disable and delete. Disable and delete also require a nonblank `reason` of up to 1,000 characters. Delete requires the exact `confirmName` in the JSON body. Refresh on HTTP 409. Disabling preserves approval status. Approval never clears a visibility restriction. Older records without an active flag remain enabled.
+
+**Deployment:** Use a transaction-capable MongoDB replica set or sharded cluster. These actions and their ManagementEvent entries commit together. Standalone MongoDB cannot perform these operations. Deletion keeps an audit entry including the hospital name, ID, reason, actor ID and time. External cover images are outside the database transaction.
+
+Run `node test/management.integration.js` with a local replica set on port 27017 or set TEST_MONGO_PORT. The test creates a disposable database on loopback and injects a failure to check rollback.
 
 ---
 

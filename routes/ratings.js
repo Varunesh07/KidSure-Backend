@@ -1,6 +1,6 @@
 import express from 'express'
 import Rating from '../models/Rating.js'
-import Hospital from '../models/Hospital.js'
+import Hospital, { published } from '../models/Hospital.js'
 import { protect } from '../middleware/authMiddleware.js'
 
 const router = express.Router()
@@ -19,7 +19,7 @@ router.post('/:hospitalId', protect, async (req, res) => {
     // check hospital exists and is approved
     const hospital = await Hospital.findOne({
       _id: hospitalId,
-      status: 'approved',
+      ...published(),
     })
 
     if (!hospital) {
@@ -78,6 +78,9 @@ router.post('/:hospitalId', protect, async (req, res) => {
 // React uses this to show the star widget as filled or empty on page load
 router.get('/:hospitalId/mine', protect, async (req, res) => {
   try {
+    if (!await Hospital.exists({ _id: req.params.hospitalId, ...published() })) {
+      return res.status(404).json({ message: 'Hospital not found' })
+    }
     const rating = await Rating.findOne({
       user: req.user._id,
       hospital: req.params.hospitalId,

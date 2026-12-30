@@ -1,6 +1,7 @@
+import management from './management.js'
 import { decide, privateFields } from '../utils/reviews.js'
 import express from 'express'
-import Hospital from '../models/Hospital.js'
+import Hospital, { published } from '../models/Hospital.js'
 import User from '../models/User.js'
 import { protect, superAdminOnly } from '../middleware/authMiddleware.js'
 
@@ -15,7 +16,7 @@ router.get('/pending', protect, superAdminOnly, async (req, res) => {
         .select(privateFields)
         .populate('submittedBy', 'name email phone')
         .sort({ createdAt: 1 }),
-      Hospital.countDocuments({ status: 'approved' }),
+      Hospital.countDocuments(published()),
       Hospital.countDocuments({ status: 'rejected' }),
     ])
 
@@ -34,52 +35,10 @@ router.get('/pending', protect, superAdminOnly, async (req, res) => {
   }
 })
 
-// GET /api/admin/all
-// returns all hospitals regardless of status — for admin dashboard overview
-router.get('/all', protect, superAdminOnly, async (req, res) => {
-  try {
-    const hospitals = await Hospital.find()
-      .populate('submittedBy', 'name email')
-      .sort({ createdAt: -1 })
-
-    return res.status(200).json({
-      count: hospitals.length,
-      hospitals,
-    })
-  } catch (err) {
-    console.error(err)
-    return res
-      .status(500)
-      .json({ message: 'Server error fetching all hospitals' })
-  }
-})
+router.use(management)
 
 router.put('/approve/:id', protect, superAdminOnly, decide)
 router.put('/reject/:id', protect, superAdminOnly, decide)
-
-// DELETE /api/admin/delete/:id
-// superadmin permanently deletes a hospital
-router.delete('/delete/:id', protect, superAdminOnly, async (req, res) => {
-  try {
-    const hospital = await Hospital.findById(req.params.id)
-
-    if (!hospital) {
-      return res.status(404).json({ message: 'Hospital not found' })
-    }
-
-    // unlink from the hospital_admin's profile
-    await User.updateOne({ _id: hospital.submittedBy, managedHospital: hospital._id }, {
-      managedHospital: null,
-    })
-
-    await hospital.deleteOne()
-
-    return res.status(200).json({ message: 'Hospital deleted successfully' })
-  } catch (err) {
-    console.error(err)
-    return res.status(500).json({ message: 'Server error deleting hospital' })
-  }
-})
 
 // GET /api/admin/users
 // superadmin views all users — useful for promoting to hospital_admin
