@@ -164,6 +164,48 @@ docker run --rm --network "container:$mongo" kidsure-local-backend node test/ref
 
 To pause services without removing their containers, use docker compose stop. To remove this project's containers and network while retaining its MongoDB named volume, use docker compose down. Restart with docker compose up -d. Removing the volume destroys its local database, so avoid the -v option unless intentionally discarding local data. Docker system df reports usage; it does not measure the exact Windows virtual disk allocation.
 
+## Local geospatial benchmarks
+
+The reproducible script [benchmarks/geospatial.mjs](benchmarks/geospatial.mjs) compares the fixed-radius nearby query ($near with a 2dsphere index) with a forced collection scan and application-level Haversine distance calculation. Both paths use the same approved/active visibility filter, longitude/latitude coordinates, radius in meters, nearest-first ordering and 20-result limit. Ordered result IDs, spherical distances (0.01 m tolerance), radius boundaries and empty results are checked before timings.
+
+The experiment uses synthetic Tamil Nadu city clusters, fixed seed 20261231, and 1,000, 10,000 and 100,000 records in isolated databases on local Docker MongoDB 8.0.12 (Node.js 22.19.0, Mongoose 9.3.3). Each location/radius pair uses three warm-up pairs and 30 sequential measured pairs, alternating method order. Client-observed latency uses performance.now(); MongoDB executionStats is collected separately. The Haversine baseline includes full-document fetching, transfer, BSON decoding, distance calculation and sorting. The indexed path returns at most 20 documents.
+
+### Recorded Coimbatore results
+
+Local synthetic measurements in milliseconds (median / p95).
+
+| Records | Radius | Equivalent results | Indexed | Full scan + Haversine | Indexed / scan documents examined |
+|---:|---:|---:|---:|---:|---:|
+| 1,000 | 10 km | 1 | 2.282 / 4.312 | 11.061 / 15.178 | 4 / 1,000 |
+| 1,000 | 50 km | 20 | 2.526 / 3.267 | 11.048 / 12.326 | 75 / 1,000 |
+| 10,000 | 10 km | 20 | 3.538 / 5.345 | 118.724 / 163.672 | 71 / 10,000 |
+| 10,000 | 50 km | 20 | 2.719 / 5.142 | 116.896 / 141.267 | 89 / 10,000 |
+| 100,000 | 10 km | 20 | 2.740 / 5.319 | 1,280.867 / 1,531.336 | 60 / 100,000 |
+| 100,000 | 50 km | 20 | 2.590 / 3.879 | 1,251.386 / 1,444.842 | 60 / 100,000 |
+
+At 100,000 records, each Coimbatore radius returned 20 identically ordered hospital IDs across both methods, with the indexed query examining 60 documents versus 100,000 for the full scan, as reported by executionStats. MongoDB selected GEO_NEAR_2DSPHERE on location_2dsphere. The full scan's server-side explain returns all eligible documents; the application then filters and limits them.
+
+The generator correlates the Chennai cluster with pending approval status, so Chennai queries returned zero results. The successful Coimbatore scenarios above have populated results. The timings describe warmed, sequential, local synthetic queries and depend on document shape, filter selectivity, cache, hardware and radius. They exclude HTTP, authentication, Mongoose hydration and automatic radius expansion. Production API latency and universal performance guarantees cannot be inferred from these measurements.
+
+### Reproduce locally
+
+Start the existing local Docker environment as described above. From the backend repository root, choose a fresh run ID and run once per dataset size (1000, 10000, 100000). Check available Docker disk space before and during each run; stop if the host drive storing Docker data falls below 10 GiB. Save results outside the repository.
+
+~~~powershell
+$run = [guid]::NewGuid().ToString('N').Substring(0,12)
+$size = 1000
+$results = Join-Path ([System.IO.Path]::GetTempPath()) "kidsure-geo-$run-$size.json"
+Get-Content -Raw benchmarks/geospatial.mjs | docker compose exec -T -e BENCH_SIZE=$size -e BENCH_RUN_ID=$run backend node --input-type=module | Set-Content -Encoding utf8 $results
+if ($LASTEXITCODE -ne 0) { throw 'Benchmark failed' }
+if ((Get-Content -Raw $results | ConvertFrom-Json).status -ne 'complete') { throw 'Incomplete results' }
+
+# After recording results, remove only this synthetic benchmark database.
+Get-Content -Raw benchmarks/geospatial.mjs | docker compose exec -T -e BENCH_SIZE=$size -e BENCH_RUN_ID=$run -e BENCH_ACTION=cleanup backend node --input-type=module
+if ($LASTEXITCODE -ne 0) { throw 'Benchmark cleanup failed' }
+~~~
+
+The script connects only to the local Compose MongoDB service and uses a dedicated database named for the run ID and size. Cleanup verifies the marker, document count and collection identities before dropping that database. Raw results and detailed reports remain local.
+
 ## Deployment
 
 The backend is hosted on Render and connects to MongoDB Atlas. Configure secrets in the hosting environment. Deploy the backend before the matching Vercel frontend, particularly for revision and notification API changes. Check the deployed commit and root health response before testing the UI.
