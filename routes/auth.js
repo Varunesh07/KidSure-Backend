@@ -5,30 +5,15 @@ import User from '../models/User.js'
 import { protect } from '../middleware/authMiddleware.js'
 import {
   generateTokens,
-  generateAccessToken,
   getRefreshTokenCookieOptions,
+  getRefreshTokenClearOptions,
   hashToken,
 } from '../utils/tokens.js'
 
+import { attachRefreshTokenToUser, rotateRefreshToken, revokeRefreshFamily } from '../utils/refreshSessions.js'
+
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID)
 const router = express.Router()
-
-// Helper to save a new refresh token hash to user record (and prune expired ones)
-const attachRefreshTokenToUser = async (user, tokenData) => {
-  // Prune any expired tokens
-  user.refreshTokens = (user.refreshTokens || []).filter(
-    (rt) => rt.expiresAt && rt.expiresAt > new Date()
-  )
-
-  user.refreshTokens.push({
-    tokenHash: tokenData.tokenHash,
-    familyId: tokenData.familyId,
-    createdAt: new Date(),
-    expiresAt: tokenData.expiresAt,
-  })
-
-  await user.save()
-}
 
 // POST /api/auth/register
 router.post('/register', async (req, res) => {
@@ -144,122 +129,77 @@ router.post('/login', async (req, res) => {
 // prunes old token and rotates to issue a new access token and a new refresh token.
 router.post('/refresh', async (req, res) => {
   try {
-    const incomingRefreshToken = req.cookies?.refreshToken
-
-    if (!incomingRefreshToken) {
-      return res.status(401).json({ message: 'Refresh token cookie missing' })
-    }
+    const incoming = req.cookies?.refreshToken
+    if (!incoming) return res.status(401).json({ message: 'Refresh token cookie missing' })
 
     let decoded
     try {
-      decoded = jwt.verify(
-        incomingRefreshToken,
-        process.env.REFRESH_TOKEN_SECRET
-      )
-    } catch (jwtErr) {
-      res.clearCookie('refreshToken', getRefreshTokenCookieOptions())
+      decoded = jwt.verify(incoming, process.env.REFRESH_TOKEN_SECRET)
+    } catch {
+      res.clearCookie('refreshToken', getRefreshTokenClearOptions())
       return res.status(401).json({ message: 'Invalid or expired refresh token' })
     }
 
     const user = await User.findById(decoded.id)
     if (!user) {
-      res.clearCookie('refreshToken', getRefreshTokenCookieOptions())
+      res.clearCookie('refreshToken', getRefreshTokenClearOptions())
       return res.status(401).json({ message: 'User not found' })
     }
 
-    const incomingHash = hashToken(incomingRefreshToken)
-    const tokenIndex = (user.refreshTokens || []).findIndex(
-      (rt) => rt.tokenHash === incomingHash
-    )
+    const incomingHash = hashToken(incoming)
+    // Legacy refresh credentials cannot safely identify a rotation family.
+    if (!decoded.familyId) {
+      await revokeRefreshFamily(user._id, null, incomingHash)
+      res.clearCookie('refreshToken', getRefreshTokenClearOptions())
+      return res.status(401).json({ message: 'Legacy session. Please log in again.' })
+    }
 
-    // Token Reuse Detection:
-    // The JWT is cryptographically valid for this user, but its hash was already removed from the DB!
-    // This happens if a revoked or already rotated token is presented again.
-    if (tokenIndex === -1) {
-      console.warn(
-        `[SECURITY WARNING] Refresh token reuse detected for user ${user._id}. Invalidating family.`
-      )
-      if (decoded.familyId) {
-        user.refreshTokens = user.refreshTokens.filter(
-          (rt) => rt.familyId !== decoded.familyId
-        )
-      } else {
-        user.refreshTokens = []
-      }
-      await user.save()
-      res.clearCookie('refreshToken', getRefreshTokenCookieOptions())
-      return res.status(401).json({
-        message: 'Refresh token reuse detected. Please log in again.',
+    const tokens = generateTokens(user, decoded.familyId)
+    const result = await rotateRefreshToken(user._id, incomingHash, decoded.familyId, tokens)
+    if (!result.matchedCount) {
+      const active = await User.exists({
+        _id: user._id,
+        refreshTokens: { $elemMatch: { tokenHash: incomingHash, familyId: decoded.familyId } },
       })
+      if (active) {
+        await User.updateOne({ _id: user._id }, {
+          $pull: { refreshTokens: { tokenHash: incomingHash, expiresAt: { $lte: new Date() } } },
+        })
+      } else {
+        // A valid signed but consumed credential triggers strict family revocation.
+        await revokeRefreshFamily(user._id, decoded.familyId, incomingHash)
+      }
+      res.clearCookie('refreshToken', getRefreshTokenClearOptions())
+      return res.status(401).json({ message: active ? 'Refresh token has expired' : 'Refresh token reuse detected. Please log in again.' })
     }
 
-    // Check expiration against stored database record
-    const storedToken = user.refreshTokens[tokenIndex]
-    if (storedToken.expiresAt && storedToken.expiresAt < new Date()) {
-      user.refreshTokens.splice(tokenIndex, 1)
-      await user.save()
-      res.clearCookie('refreshToken', getRefreshTokenCookieOptions())
-      return res.status(401).json({ message: 'Refresh token has expired' })
-    }
-
-    // ROTATION: Invalidate the old refresh token
-    user.refreshTokens.splice(tokenIndex, 1)
-
-    // Generate new token pair preserving the token family
-    const newTokens = generateTokens(user, decoded.familyId)
-
-    // Prune any expired entries and store new hash
-    user.refreshTokens = user.refreshTokens.filter(
-      (rt) => rt.expiresAt && rt.expiresAt > new Date()
-    )
-    user.refreshTokens.push({
-      tokenHash: newTokens.tokenHash,
-      familyId: newTokens.familyId,
-      createdAt: new Date(),
-      expiresAt: newTokens.expiresAt,
-    })
-    await user.save()
-
-    // Send new HttpOnly refresh cookie
-    res.cookie(
-      'refreshToken',
-      newTokens.refreshToken,
-      getRefreshTokenCookieOptions()
-    )
-
-    return res.status(200).json({
-      accessToken: newTokens.accessToken,
-      token: newTokens.accessToken, // backward compatibility
-    })
+    res.cookie('refreshToken', tokens.refreshToken, getRefreshTokenCookieOptions())
+    return res.json({ accessToken: tokens.accessToken, token: tokens.accessToken })
   } catch (err) {
     console.error('Refresh token error:', err)
     return res.status(500).json({ message: 'Server error processing token refresh' })
   }
 })
 
-// POST /api/auth/logout
-// Revokes the refresh token from the database and clears the HttpOnly cookie.
+// Revoke the entire verified family, including any successor already issued.
 router.post('/logout', async (req, res) => {
+  const incoming = req.cookies?.refreshToken
+  res.clearCookie('refreshToken', getRefreshTokenClearOptions())
+  if (!incoming) return res.json({ message: 'Logged out successfully' })
+
+  let decoded
   try {
-    const incomingRefreshToken = req.cookies?.refreshToken
+    decoded = jwt.verify(incoming, process.env.REFRESH_TOKEN_SECRET)
+  } catch {
+    return res.status(401).json({ message: 'Invalid or expired refresh token' })
+  }
 
-    if (incomingRefreshToken) {
-      try {
-        const incomingHash = hashToken(incomingRefreshToken)
-        await User.updateOne(
-          { 'refreshTokens.tokenHash': incomingHash },
-          { $pull: { refreshTokens: { tokenHash: incomingHash } } }
-        )
-      } catch (err) {
-        console.error('Error during logout token revocation:', err)
-      }
-    }
-
-    res.clearCookie('refreshToken', getRefreshTokenCookieOptions())
-    return res.status(200).json({ message: 'Logged out successfully' })
+  try {
+    await revokeRefreshFamily(decoded.id, decoded.familyId, hashToken(incoming))
+    return res.json({ message: 'Logged out successfully' })
   } catch (err) {
-    console.error('Logout error:', err)
-    return res.status(500).json({ message: 'Server error during logout' })
+    console.error('Logout revocation failed:', err)
+    return res.status(503).json({ message: 'Unable to confirm session revocation' })
   }
 })
 
@@ -276,8 +216,6 @@ router.get('/me', protect, async (req, res) => {
       role: freshUser.role,
       managedHospital: freshUser.managedHospital,
       savedHospitals: freshUser.savedHospitals || [],
-      accessToken: generateAccessToken(freshUser),
-      token: generateAccessToken(freshUser),
     })
   } catch (err) {
     console.error('Auth/me error:', err)

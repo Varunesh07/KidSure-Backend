@@ -28,7 +28,7 @@ Counts describe the current application code. The root health check is separate 
 
 React UI -> Axios (bearer token and refresh cookie) -> Express routes and role guards -> Mongoose -> MongoDB.
 
-- Authentication supports password login and Google OAuth2 UserInfo lookup. Passwords use bcrypt. Access JWTs default to 15 minutes, refresh JWTs to 7 days. Refresh token hashes use SHA-256. Rotation, reuse detection and token-family invalidation are implemented.
+- Authentication supports password login and Google OAuth2 UserInfo lookup. Passwords use bcrypt. Access JWTs default to 15 minutes, refresh JWTs to 7 days. Refresh hashes use SHA-256. Conditional single-document rotation consumes the matching active hash and appends its successor in one write. Strict replay detection revokes the relevant family.
 - Hospital discovery uses GeoJSON points, 2dsphere indexes, proximity search, containment and geospatial aggregation. Nearby search can expand from 10 km to 50 km when no results are found.
 - Structured symptom matching sums specialty weights. Optional Groq text classification uses a keyword fallback. Recommendations are informational and have not been clinically validated.
 - Hospital administrators submit listings and edits. Approved details stay published while proposed changes await review. Revision checks reject stale decisions.
@@ -111,6 +111,12 @@ GET /api/notifications returns recipient-scoped paginated history and unread cou
 - data/ — District boundaries
 - test/ — Offline and MongoDB integration checks
 
+## Refresh token lifecycle
+
+Login inserts a new family with an atomic update pipeline. Rotation filters by user ID and a refreshTokens element matching tokenHash, familyId and unexpired expiresAt. The update filters the current array and appends the successor. A missing consumed hash returns 401 and revokes its family atomically. Separate families are preserved. Legacy refresh JWTs without a family require sign-in again; only their exact hash is removed.
+
+Logout verifies the refresh JWT, removes its whole family and clears the cookie using matching attributes. A failed database revocation returns 503. Previously issued access JWTs remain usable until their original expiry. The me endpoint returns profile information without issuing tokens. Cross-tab requests can still race and trigger strict family invalidation. A lost rotation response can require sign-in again.
+
 ## Testing
 
 Run the authentication scripts with disposable signing secrets configured:
@@ -122,6 +128,7 @@ With a local replica set running on port 27017 (or set TEST_MONGO_PORT), run:
 
     node test/stagedReviews.integration.js
     node test/management.integration.js
+    node test/refreshLifecycle.integration.js
 
 Integration tests create disposable databases on loopback. The npm test script is still a placeholder. testSpatial.js connects to the configured MongoDB and should not be run against production.
 

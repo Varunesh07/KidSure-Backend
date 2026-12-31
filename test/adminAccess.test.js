@@ -18,6 +18,7 @@ test('review dashboard enforces database roles after password login', async t =>
     save: async () => {},
   }
   t.mock.method(User, 'findOne', async () => account)
+  t.mock.method(User, 'updateOne', async () => ({ matchedCount: 1 }))
   t.mock.method(User, 'findById', () => ({ select: async () => account }))
   const queue = []
   t.mock.method(Hospital, 'find', () => ({

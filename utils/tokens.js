@@ -104,3 +104,9 @@ export const getRefreshTokenCookieOptions = () => {
     path: '/',
   }
 }
+
+// Cookie identity and security settings must match issuance; omit maxAge on clearing.
+export const getRefreshTokenClearOptions = () => {
+  const { maxAge: _maxAge, ...options } = getRefreshTokenCookieOptions()
+  return options
+}
