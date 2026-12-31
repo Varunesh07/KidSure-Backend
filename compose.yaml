@@ -1,0 +1,52 @@
+name: kidsure-local
+
+services:
+  mongo:
+    image: mongo:8.0.12
+    command: ["mongod", "--replSet", "kidsure-rs", "--bind_ip_all", "--oplogSize", "128"]
+    ports:
+      - "127.0.0.1:27018:27017"
+    volumes:
+      - mongo-data:/data/db
+    tmpfs:
+      - /data/configdb
+    healthcheck:
+      # The replica set address is resolvable by other Compose containers.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --host
+        - 127.0.0.1
+        - --eval
+        - |
+          try { rs.status() } catch (err) {
+            if (err.code !== 94) throw err;
+            rs.initiate({_id: "kidsure-rs", members: [{_id: 0, host: "mongo:27017"}]});
+          }
+          if (!db.hello().isWritablePrimary) quit(1);
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+  backend:
+    build: .
+    env_file: .env.docker
+    environment:
+      MONGO_URI: mongodb://mongo:27017/kidsure_docker?replicaSet=kidsure-rs
+      NODE_ENV: development
+      PORT: "5000"
+    ports:
+      - "127.0.0.1:5000:5000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  mongo-data:

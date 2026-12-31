@@ -132,6 +132,38 @@ With a local replica set running on port 27017 (or set TEST_MONGO_PORT), run:
 
 Integration tests create disposable databases on loopback. The npm test script is still a placeholder. testSpatial.js connects to the configured MongoDB and should not be run against production.
 
+## Optional local Docker environment
+
+Docker Desktop with Linux containers and Docker Compose runs the backend and a single-node MongoDB replica set. The frontend still uses npm. Review free disk space and Docker Desktop's disk image location before the first build because images and volumes are stored inside that image.
+
+From the backend repository root in PowerShell, create a local configuration once:
+
+~~~powershell
+if (!(Test-Path .env.docker)) {
+  $local = Get-Content .env.docker.example -Raw
+  $local = $local.Replace('replace-with-local-access-secret', [guid]::NewGuid().ToString())
+  $local = $local.Replace('replace-with-local-refresh-secret', [guid]::NewGuid().ToString())
+  $local | Set-Content .env.docker -Encoding ascii
+}
+docker compose up --build -d
+docker compose ps
+~~~
+
+The backend is available at http://localhost:5000. Compose fixes MONGO_URI to the local kidsure_docker database on mongo:27017 and initializes the kidsure-rs replica set. The backend starts after the database is primary. The local database has no initial user or hospital seed data. Google login, Groq and Cloudinary require their optional development configuration; basic password authentication and database operations work with these fields blank. Keep .env.docker private.
+
+Start the frontend separately with VITE_API_URL=http://localhost:5000 and npm run dev. Stop any other backend occupying port 5000 before starting Compose. The existing development database and the hosted database use their own configurations.
+
+For a host-side MongoDB client, use mongodb://127.0.0.1:27018/kidsure_docker?directConnection=true&replicaSet=kidsure-rs. The replica advertises the Compose hostname mongo, so use directConnection for host access.
+
+The authentication integration test expects a loopback MongoDB address. Run it in an ephemeral container sharing the local MongoDB container's network:
+
+~~~powershell
+$mongo = docker compose ps -q mongo
+docker run --rm --network "container:$mongo" kidsure-local-backend node test/refreshLifecycle.integration.js
+~~~
+
+To pause services without removing their containers, use docker compose stop. To remove this project's containers and network while retaining its MongoDB named volume, use docker compose down. Restart with docker compose up -d. Removing the volume destroys its local database, so avoid the -v option unless intentionally discarding local data. Docker system df reports usage; it does not measure the exact Windows virtual disk allocation.
+
 ## Deployment
 
 The backend is hosted on Render and connects to MongoDB Atlas. Configure secrets in the hosting environment. Deploy the backend before the matching Vercel frontend, particularly for revision and notification API changes. Check the deployed commit and root health response before testing the UI.
