@@ -59,7 +59,7 @@ test('directory, visibility, approval, transaction rollback and deletion', async
   const owner = await account('hospital_admin')
   const root = await account('superadmin')
   const h = await Hospital.create({
-    name: 'Test (A)', address: 'Test Street, Salem', district: 'Salem', phone: '123',
+    name: 'Test (A)', address: 'Test Street, Salem', district: 'Salem', phone: '5550100',
     status: 'approved', submittedBy: owner.id, categories: ['Paediatric'], isEmergency: true,
     location: { type: 'Point', coordinates: [77, 11] },
   })
@@ -68,7 +68,7 @@ test('directory, visibility, approval, transaction rollback and deletion', async
   await Hospital.collection.updateOne({ _id: h._id }, { $unset: { isActive: '', revision: '' } })
   await Hospital.insertMany(Array.from({ length: 21 }, (_, i) => ({
     name: i === 0 ? 'test (a)' : 'Test ' + i, address: h.address, submittedBy: root.id,
-    location: { type: 'Point', coordinates: [78, 13] }, phone: '321',
+    location: { type: 'Point', coordinates: [78, 13] }, phone: '5550102',
   })))
   const detail = '/hospitals/' + id
   const disable = '/admin/disable/' + id
@@ -97,10 +97,23 @@ test('directory, visibility, approval, transaction rollback and deletion', async
   assert.equal((await root('/admin/all')).data.hospitals.length, 20)
   assert.equal((await root('/admin/all?page=2')).data.hospitals.length, 2)
   assert.equal((await root('/admin/all?duplicates=yes')).data.count, 2)
+  const quality = (await root('/admin/quality')).data
+  assert.equal(quality.counts.duplicates, 2)
+  assert.equal(quality.counts.district, 21)
+  assert.equal(quality.counts.ownership, 0)
+  assert.equal((await root('/admin/quality/compare/' + id)).data.length, 2)
+  assert.equal((await root('/admin/all?quality=district')).data.count, 21)
+  assert.equal((await parent('/admin/quality')).code, 403)
+  const warning = await owner('/hospitals/check-duplicates', {
+    name: h.name, address: h.address, coordinates: [77, 11],
+  }, 'POST')
+  assert.equal(warning.code, 200)
+  assert.equal(warning.data.sameAddress, 2)
+  assert.equal(warning.data.nearby, 1)
   assert.equal((await root('/admin/all?q=(a)&district=salem&owner=hospital_admin&specialty=Paediatric&emergency=yes&active=yes&status=approved')).data.count, 1)
   assert.equal((await parent('/ratings/' + id, { stars: 4 }, 'POST')).code, 201)
   assert.equal((await parent('/user/saved/' + id, {}, 'POST')).code, 200)
-  assert.equal((await owner(detail + '/edit', { revision: 0, phone: '456' })).code, 200)
+  assert.equal((await owner(detail + '/edit', { revision: 0, phone: '5550101' })).code, 200)
   assert.equal((await root(disable, { revision: 1, reason: ' ' })).code, 400)
   assert.equal((await root(disable, { revision: 1, reason })).code, 200)
   assert.equal((await root('/admin/approve/' + id, { revision: 1 })).code, 409)
@@ -117,7 +130,7 @@ test('directory, visibility, approval, transaction rollback and deletion', async
   assert.equal((await parent('/symptoms/analyze', { text: 'fever', lng: 77, lat: 11 }, 'POST')).code, 404)
   assert.equal((await root(enable, { revision: 3 })).code, 200)
   await checkDiscovery(1)
-  assert.equal((await parent('/user/saved')).data[0].phone, '456')
+  assert.equal((await parent('/user/saved')).data[0].phone, '5550101')
   const confirm = { revision: 4, reason: 'Verified duplicate', confirmName: h.name }
   assert.equal((await root(remove, { ...confirm, confirmName: 'Other' }, 'DELETE')).code, 400)
   assert.equal((await root(remove, { ...confirm, reason: '' }, 'DELETE')).code, 400)
@@ -134,7 +147,7 @@ test('directory, visibility, approval, transaction rollback and deletion', async
   assert.equal((await User.findById(owner.id)).managedHospital, null)
   assert.deepEqual((await root('/admin/activity')).data.events.map(e => e.action), ['deleted', 'enabled', 'disabled'])
   const added = await root('/hospitals/submit', {
-    name: 'New clinic', district: 'Chennai', address: 'QA', coordinates: [80, 13], phone: '123',
+    name: 'New clinic', district: 'Chennai', address: 'QA', coordinates: [80, 13], phone: '5550100',
   }, 'POST')
   assert.equal(added.code, 201)
   assert.equal(added.data.hospital.status, 'pending')

@@ -46,7 +46,7 @@ test('publication, ownership, stale decisions, rejection and correction', async 
   const parent = await client('user')
   const reviewer = await client('superadmin')
   const created = await owner('/hospitals/submit', {
-    name: 'Test Clinic', address: 'Original', coordinates: [77, 11], phone: '123', isEmergency: true,
+    name: 'Test Clinic', address: 'Original', district: 'Salem', coordinates: [77, 11], phone: '5550100', isEmergency: true,
   }, 'POST')
   assert.equal(created.code, 201)
   const id = created.data.hospital._id
@@ -59,7 +59,7 @@ test('publication, ownership, stale decisions, rejection and correction', async 
   assert.equal((await queue())[0].revision, 0)
   assert.equal((await reviewer(approve, { revision: 0 })).code, 200)
   assert.equal((await parent(detail + '?review=1')).code, 404)
-  assert.equal((await reviewer(edit, { revision: 1, name: 'Other' })).code, 403)
+  assert.equal((await parent(edit, { revision: 1, name: 'Other' })).code, 403)
   assert.equal((await owner(edit, { revision: 1, address: 'Original' })).code, 400)
   const draft = { revision: 1, address: 'Draft', isEmergency: false, coordinates: [78, 12] }
   const attempts = await Promise.all([owner(edit, draft), owner(edit, draft)])
@@ -102,8 +102,8 @@ test('publication, ownership, stale decisions, rejection and correction', async 
     { $unset: { revision: '', review: '', history: '' } })
   const legacy = (await owner(detail + '?review=1')).data
   assert.equal(legacy.revision, 0)
-  assert.equal((await owner(edit, { revision: legacy.revision, phone: '456' })).code, 200)
-  assert.equal((await parent(detail)).data.phone, '123')
+  assert.equal((await owner(edit, { revision: legacy.revision, phone: '5550101' })).code, 200)
+  assert.equal((await parent(detail)).data.phone, '5550100')
   assert.equal((await reviewer(approve, { revision: 1 })).code, 200)
-  assert.equal((await parent(detail)).data.phone, '456')
+  assert.equal((await parent(detail)).data.phone, '5550101')
 })

@@ -5,6 +5,7 @@ import User from '../models/User.js'
 import Rating from '../models/Rating.js'
 import ManagementEvent from '../models/ManagementEvent.js'
 import { notifyOwner } from '../utils/notifications.js'
+import { normalized, qualityKeys, qualitySnapshot } from '../utils/quality.js'
 import { protect, superAdminOnly } from '../middleware/authMiddleware.js'
 import { conflict, privateFields } from '../utils/reviews.js'
 
@@ -18,7 +19,6 @@ function literal(value) {
 }
 
 // Identify repeated name/address pairs across the entire catalog before filtering.
-const normalized = field => ({ $toLower: { $trim: { input: field } } })
 const duplicates = [
   { $group: {
     _id: { name: normalized('$name'), address: normalized('$address') },
@@ -33,6 +33,10 @@ router.get('/all', ...guards, async (req, res) => {
   const { q, district, status, active, specialty, emergency, owner } = req.query
   const page = pageOf(req.query.page)
   const match = {}
+  if (qualityKeys.includes(req.query.quality)) {
+    const { issues } = await qualitySnapshot()
+    match._id = { $in: issues[req.query.quality] }
+  }
   const term = literal(q)
   if (term) match.$or = [{ name: term }, { address: term }, { district: term }]
   const city = literal(district)
@@ -55,6 +59,34 @@ router.get('/all', ...guards, async (req, res) => {
     } },
   ])
   res.json({ hospitals: result.hospitals, count: result.total[0]?.n ?? 0, page, limit })
+})
+
+router.get('/quality', ...guards, async (req, res) => {
+  const { total, issues } = await qualitySnapshot()
+  const brokenManagers = await User.aggregate([
+    { $match: { managedHospital: { $ne: null } } },
+    { $lookup: { from: 'hospitals', localField: 'managedHospital', foreignField: '_id', as: 'listing' } },
+    { $match: { $expr: { $not: [{ $in: ['$_id', '$listing.submittedBy'] }] } } },
+    { $project: { name: 1, managedHospital: 1 } },
+    { $sort: { _id: 1 } },
+  ])
+  res.json({ total, counts: Object.fromEntries(qualityKeys.map(key => [key, issues[key].length])), brokenManagers })
+})
+
+router.get('/quality/compare/:id', ...guards, async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400)
+  const h = await Hospital.findById(req.params.id)
+  if (!h) return res.sendStatus(404)
+  const matches = await Hospital.aggregate([
+    { $match: { $expr: { $and: [
+      { $eq: [normalized('$name'), h.name.trim().toLowerCase()] },
+      { $eq: [normalized('$address'), h.address.trim().toLowerCase()] },
+    ] } } },
+    { $project: { name: 1, address: 1, district: 1, location: 1, phone: 1, status: 1, isActive: 1 } },
+    { $sort: { _id: 1 } },
+    { $limit: 100 },
+  ])
+  res.json(matches)
 })
 
 router.get('/activity', ...guards, async (req, res) => {

@@ -5,6 +5,7 @@ import path from 'path'
 import { fileURLToPath } from 'url'
 import Hospital from './models/Hospital.js'
 import User from './models/User.js'
+import { validPhone, validCoordinates } from './utils/quality.js'
 
 dotenv.config()
 
@@ -23,13 +24,6 @@ const importHospitals = async () => {
       process.exit(1)
     }
 
-    // Step 1: Ensure existing seeded Coimbatore hospitals have district = 'Coimbatore'
-    const updatedExisting = await Hospital.updateMany(
-      { district: { $in: ['', null] } },
-      { $set: { district: 'Coimbatore' } }
-    )
-    console.log(`Updated ${updatedExisting.modifiedCount} existing hospitals with district = 'Coimbatore'`)
-
     // Step 2: Read the 1,000 hospitals dataset
     const jsonPath = path.resolve(__dirname, '..', 'tamil_nadu_1000_hospitals.json')
     if (!fs.existsSync(jsonPath)) {
@@ -43,7 +37,9 @@ const importHospitals = async () => {
     console.log(`Found ${hospitalList.length} hospitals in dataset.`)
 
     // Prepare bulk write operations for maximum efficiency and idempotency
-    const bulkOps = hospitalList.map((h) => ({
+    const validListings = hospitalList.filter(h => h.name?.trim() && h.address?.trim() && h.district?.trim() && validCoordinates(h.coordinates))
+    console.log('Skipped incomplete listings:', hospitalList.length - validListings.length)
+    const bulkOps = validListings.map((h) => ({
       updateOne: {
         filter: {
           name: h.name,
@@ -55,7 +51,7 @@ const importHospitals = async () => {
             name: h.name,
             address: h.address,
             district: h.district || 'Tamil Nadu',
-            phone: h.phone || '044-0000000',
+            phone: validPhone(h.phone) ? h.phone : null,
             coverImage: h.coverImage || '',
             location: {
               type: 'Point',

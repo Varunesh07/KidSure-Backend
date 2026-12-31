@@ -51,7 +51,7 @@ const hospitalSchema = new mongoose.Schema(
 
     phone: {
       type: String,
-      required: true,
+      default: null,
     },
 
     coverImage: {

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import Hospital from '../models/Hospital.js'
 import mongoose from 'mongoose'
 import { notifyOwner, notifyReviewers } from './notifications.js'
+import { validPhone } from './quality.js'
 
 export const privateFields = '+revision +review +history +rejectionReason +disabledReason +disabledAt'
 export const conflict = 'This submission changed. Refresh and review the latest version.'
@@ -9,11 +10,14 @@ const editable = ['name', 'address', 'district', 'phone', 'coverImage', 'categor
   'operatingHours', 'is24x7', 'isEmergency', 'location']
 
 export function changesFor(hospital, body) {
+  if (body.phone && body.phone !== hospital.phone && !validPhone(body.phone)) throw new Error('Enter a valid phone number or leave it blank.')
+  if (Object.hasOwn(body, 'district') && body.district !== hospital.district && !body.district?.trim()) throw new Error('Enter a district.')
   const before = hospital.toObject()
   const candidate = new Hospital(before)
   for (const field of editable) {
     if (field !== 'location' && Object.hasOwn(body, field)) candidate.set(field, body[field])
   }
+  if (Object.hasOwn(body, 'phone') && !body.phone) candidate.phone = null
   const { coordinates } = body
   if (coordinates !== undefined) {
     if (!Array.isArray(coordinates) || coordinates.length !== 2 ||

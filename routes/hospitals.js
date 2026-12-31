@@ -1,6 +1,7 @@
 import { changesFor, conflict, privateFields, transition } from '../utils/reviews.js'
 import mongoose from 'mongoose'
 import { notifyReviewers } from '../utils/notifications.js'
+import { validCoordinates, validPhone, normalized } from '../utils/quality.js'
 import express from 'express'
 import Hospital, { published } from '../models/Hospital.js'
 import {
@@ -116,6 +117,25 @@ router.get('/search', protect, async (req, res) => {
   }
 })
 
+router.post('/check-duplicates', protect, hospitalAdminOnly, async (req, res) => {
+  const { name, address, coordinates } = req.body
+  if (typeof name !== 'string' || typeof address !== 'string' || !validCoordinates(coordinates)) {
+    return res.status(400).json({ message: 'Enter hospital details and select a location.' })
+  }
+  const filter = { submittedBy: { $exists: true } }
+  if (mongoose.isObjectIdOrHexString(req.body.excludeId)) filter._id = { $ne: req.body.excludeId }
+  const [sameAddress, nearby] = await Promise.all([
+    Hospital.countDocuments({ ...filter, $expr: { $and: [
+      { $eq: [normalized('$name'), name.trim().toLowerCase()] },
+      { $eq: [normalized('$address'), address.trim().toLowerCase()] },
+    ] } }),
+    Hospital.find({ ...filter, $expr: { $eq: [normalized('$name'), name.trim().toLowerCase()] },
+      location: { $near: { $geometry: { type: 'Point', coordinates }, $maxDistance: 500 } } })
+      .select('_id').limit(20),
+  ])
+  res.json({ sameAddress, nearby: nearby.length })
+})
+
 // GET /api/hospitals/:id
 // hospital detail page
 router.get('/:id', protect, async (req, res) => {
@@ -166,10 +186,10 @@ router.post('/submit', protect, hospitalAdminOnly, async (req, res) => {
       isEmergency,
     } = req.body
 
-    if (!name || !address || !phone || !coordinates) {
+    if (!name || !address || !req.body.district?.trim() || !validCoordinates(coordinates) || (phone && !validPhone(phone))) {
       return res
         .status(400)
-        .json({ message: 'Name, address, phone and location are required' })
+        .json({ message: 'Provide a name, address, district, valid location and a valid phone number if available.' })
     }
 
     // check if this hospital_admin already submitted a hospital
@@ -185,7 +205,7 @@ router.post('/submit', protect, hospitalAdminOnly, async (req, res) => {
         name,
         address,
         district: req.body.district,
-        phone,
+        phone: phone?.trim() || null,
         coverImage: coverImage || '',
         location: {
           type: 'Point',
@@ -229,7 +249,7 @@ router.put('/:id/edit', protect, hospitalAdminOnly, async (req, res) => {
     }
 
     // make sure this admin owns this hospital
-    if (hospital.submittedBy.toString() !== req.user._id.toString()) {
+    if (req.user.role !== 'superadmin' && hospital.submittedBy.toString() !== req.user._id.toString()) {
       return res
         .status(403)
         .json({ message: 'You can only edit your own hospital listing' })
